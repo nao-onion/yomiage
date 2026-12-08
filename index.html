@@ -50,14 +50,35 @@
     </div>
   </section>
 
+  <!-- 再生前の確認(長押しで再生)。やめる・とめるは長押しボタンから遠い上に置く -->
+  <section id="s-confirm" class="screen stage" hidden>
+    <button id="cancel" class="back">← 番号を入れなおす</button>
+    <div class="what">
+      <p class="sub">この読み上げを聞きます</p>
+      <p class="now" id="c-label"></p>
+    </div>
+    <div class="hold-wrap">
+      <button id="hold" class="hold" aria-label="長押しで再生">
+        <svg viewBox="0 0 120 120" aria-hidden="true">
+          <circle class="track" cx="60" cy="60" r="54"></circle>
+          <circle class="ring" cx="60" cy="60" r="54"></circle>
+        </svg>
+        <span class="tri"></span>
+      </button>
+      <p class="sub" id="hold-msg">長押しで再生</p>
+    </div>
+  </section>
+
   <!-- 再生中 -->
-  <section id="s-play" class="screen" hidden>
-    <div class="card playing">
+  <section id="s-play" class="screen stage" hidden>
+    <button id="stop" class="back">■ とめる</button>
+    <div class="what">
       <p class="sub">再生中</p>
       <p class="now" id="now"></p>
       <div class="bar"><i id="play-bar"></i></div>
+    </div>
+    <div class="hold-wrap">
       <button id="tap-play" class="primary" hidden>タップして再生</button>
-      <button id="stop" class="ghost">とめる</button>
     </div>
   </section>
 </main>

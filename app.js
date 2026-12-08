@@ -1,6 +1,6 @@
 // 読み上げ音声の再生ページ。
 // 最初に暗号化された音声を全部ダウンロードしてメモリに持ち、以後は通信しない。
-// 番号(3 桁)を入れると、その番号から鍵を作って手元で復号し、1 回だけ再生する。
+// 番号(3 桁)を入れると、その番号から鍵を作って手元で復号し、長押しで 1 回だけ再生する。
 "use strict";
 (function () {
   var $ = function (id) { return document.getElementById(id); };
@@ -14,7 +14,7 @@
 
   function b64(s) { var b = atob(s), u = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
   function show(id) {
-    ["s-loading", "s-ready", "s-pad", "s-play"].forEach(function (s) { $(s).hidden = s !== id; });
+    ["s-loading", "s-ready", "s-pad", "s-confirm", "s-play"].forEach(function (s) { $(s).hidden = s !== id; });
   }
 
   // ---- 読み込み ----
@@ -166,23 +166,52 @@
       }
       setLock(0, 0);
       return crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(meta.iv) }, k, store[meta.file]).then(function (audio) {
-        play(meta.label, new Blob([audio], { type: meta.mime || "audio/mpeg" }));
+        prepare(meta.label, new Blob([audio], { type: meta.mime || "audio/mpeg" }));
       });
     }).catch(function () {
       toPad("再生できませんでした。もう一度番号を入れてください");
     });
   }
 
-  // ---- 再生(1 回だけ。終わったら番号入力に戻る) ----
-  var raf = 0;
-  function play(label, blob) {
+  // ---- 確認(長押しで再生) ----
+  var HOLD_MS = 1000;
+  var holdTimer = 0;
+  function prepare(label, blob) {
     if (playUrl) URL.revokeObjectURL(playUrl);
     playUrl = URL.createObjectURL(blob);
+    player.src = playUrl;              // 先に読ませておき、長押しが終わったらすぐ鳴らす
+    $("c-label").textContent = label;
     $("now").textContent = label;
+    holdOff();
+    show("s-confirm");
+  }
+  function holdOn(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    if (holdTimer) return;
+    $("hold").classList.add("on");
+    $("hold-msg").textContent = "そのまま押しつづけて…";
+    holdTimer = setTimeout(function () { holdTimer = 0; $("hold").classList.remove("on"); play(); }, HOLD_MS);
+  }
+  function holdOff() {
+    clearTimeout(holdTimer); holdTimer = 0;
+    $("hold").classList.remove("on");
+    $("hold-msg").textContent = "長押しで再生";
+  }
+  var hb = $("hold");
+  hb.addEventListener("pointerdown", holdOn);
+  ["pointerup", "pointercancel", "pointerleave"].forEach(function (t) { hb.addEventListener(t, holdOff); });
+  hb.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+  hb.addEventListener("keydown", function (e) { if ((e.key === " " || e.key === "Enter") && !e.repeat) holdOn(e); });
+  hb.addEventListener("keyup", function (e) { if (e.key === " " || e.key === "Enter") holdOff(); });
+  $("cancel").addEventListener("click", function () { endPlay(); });
+
+  // ---- 再生(1 回だけ。終わったら番号入力に戻る) ----
+  var raf = 0, startedAt = 0;
+  function play() {
     $("play-bar").style.width = "0";
     $("tap-play").hidden = true;
     show("s-play");
-    player.src = playUrl;
+    startedAt = Date.now();
     var p = player.play();
     if (p && p.catch) p.catch(function () { $("tap-play").hidden = false; });
     cancelAnimationFrame(raf);
@@ -193,6 +222,7 @@
   }
   function endPlay(msg) {
     cancelAnimationFrame(raf);
+    holdOff();
     player.pause();
     player.removeAttribute("src"); player.load();
     if (playUrl) { URL.revokeObjectURL(playUrl); playUrl = null; }
@@ -200,7 +230,10 @@
   }
   $("tap-play").addEventListener("click", function () { $("tap-play").hidden = true; player.play().catch(function () { $("tap-play").hidden = false; }); });
   player.addEventListener("ended", function () { if (playUrl) endPlay("おわりました。次の番号を待ってください"); });
-  $("stop").addEventListener("click", function () { endPlay("とめました"); });
+  $("stop").addEventListener("click", function () {
+    if (Date.now() - startedAt < 1000) return;   // 長押しを離した拍子に押してしまわないように
+    endPlay("とめました");
+  });
 
   if (!window.crypto || !crypto.subtle) {
     $("load-msg").textContent = "このブラウザでは使えません。Safari か Chrome で開いてください";
