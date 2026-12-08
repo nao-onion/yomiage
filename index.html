@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#f5f4ef">
+<title>よみあげ</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <p class="eyebrow">よみあげ</p>
+    <h1 id="title">&nbsp;</h1>
+  </header>
+
+  <!-- 読み込み中 -->
+  <section id="s-loading" class="screen">
+    <div class="card">
+      <p class="lead" id="load-msg">音声を読み込んでいます</p>
+      <div class="bar"><i id="load-bar"></i></div>
+      <p class="sub" id="load-num">0%</p>
+      <button id="retry" class="primary" hidden>もう一度読み込む</button>
+    </div>
+  </section>
+
+  <!-- 準備完了 -->
+  <section id="s-ready" class="screen" hidden>
+    <div class="card">
+      <p class="lead">準備ができました</p>
+      <ul class="notes">
+        <li>これ以降は通信しません</li>
+        <li>音量を上げておいてください（マナーモードでも鳴ります）</li>
+        <li>このページは閉じたり再読み込みしたりしないでください</li>
+      </ul>
+      <button id="start" class="primary">はじめる</button>
+    </div>
+  </section>
+
+  <!-- 番号入力 -->
+  <section id="s-pad" class="screen" hidden>
+    <p class="prompt" id="pad-msg">GM が言った番号を入れてください</p>
+    <div class="slots" id="slots"><span></span><span></span><span></span></div>
+    <div class="pad" id="pad">
+      <button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button>
+      <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button>
+      <button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button>
+      <span></span><button data-k="0">0</button><button data-k="del" class="del" aria-label="1文字消す">⌫</button>
+    </div>
+  </section>
+
+  <!-- 再生中 -->
+  <section id="s-play" class="screen" hidden>
+    <div class="card playing">
+      <p class="sub">再生中</p>
+      <p class="now" id="now"></p>
+      <div class="bar"><i id="play-bar"></i></div>
+      <button id="tap-play" class="primary" hidden>タップして再生</button>
+      <button id="stop" class="ghost">とめる</button>
+    </div>
+  </section>
+</main>
+<audio id="player" preload="auto" playsinline></audio>
+<script src="app.js"></script>
+</body>
+</html>
