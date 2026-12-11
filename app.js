@@ -1,5 +1,6 @@
 // 読み上げ音声の再生ページ。
 // 最初に暗号化された音声を全部ダウンロードしてメモリに持ち、以後は通信しない。
+// ダウンロードしたものはスマホにも保存し、電波がないときの再読み込みではそれを使う(sw.js も参照)。
 // 番号(3 桁)を入れると、その番号から鍵を作って手元で復号し、長押しで 1 回だけ再生する。
 "use strict";
 (function () {
@@ -18,10 +19,25 @@
   }
 
   // ---- 読み込み ----
-  function fetchBuf(url, onBytes) {
-    return fetch(url, { cache: "no-cache" }).then(function (r) {
+  // 電波があるときは毎回ネットから取り、取れたものはスマホに保存しておく(DATA)。
+  // ネットが失敗した・WAIT_MS 待っても返事がないときだけ、保存分を使う。
+  var DATA = "yomiage-data";
+  var WAIT_MS = 3000;
+  var hasCache = !!window.caches;
+  function cacheGet(url) {
+    if (!hasCache) return Promise.resolve(null);
+    return caches.open(DATA).then(function (c) { return c.match(url); }).catch(function () { return null; });
+  }
+  function cachePut(url, buf) {
+    if (!hasCache) return;
+    caches.open(DATA).then(function (c) { return c.put(url, new Response(buf)); }).catch(function () {});
+  }
+  // onProgress には「これまでに受け取ったバイト数」を渡す(保存分に切り替えたら数え直し)
+  function fetchNet(url, onProgress, ctl, onHeaders) {
+    return fetch(url, { cache: "no-cache", signal: ctl ? ctl.signal : undefined }).then(function (r) {
+      onHeaders();
       if (!r.ok) throw new Error(r.status + " " + url);
-      if (!r.body || !r.body.getReader) return r.arrayBuffer().then(function (b) { onBytes(b.byteLength); return b; });
+      if (!r.body || !r.body.getReader) return r.arrayBuffer().then(function (b) { onProgress(b.byteLength); return b; });
       var reader = r.body.getReader(), parts = [], n = 0;
       function pump() {
         return reader.read().then(function (x) {
@@ -30,12 +46,47 @@
             parts.forEach(function (p) { out.set(p, o); o += p.length; });
             return out.buffer;
           }
-          parts.push(x.value); n += x.value.length; onBytes(x.value.length);
+          parts.push(x.value); n += x.value.length; onProgress(n);
           return pump();
         });
       }
       return pump();
     });
+  }
+  function fetchBuf(url, onProgress) {
+    onProgress = onProgress || function () {};
+    return cacheGet(url).then(function (hit) {
+      var ctl = window.AbortController ? new AbortController() : null;
+      var timer = null, given = false;
+      var net = fetchNet(url, function (n) { if (!given) onProgress(n); }, ctl, function () { clearTimeout(timer); })
+        .then(function (buf) { cachePut(url, buf.slice(0)); return buf; });
+      if (!hit) return net;
+      var fromCache = function () {
+        if (given) return null;
+        given = true;
+        if (ctl) ctl.abort();
+        return hit.arrayBuffer().then(function (b) { onProgress(b.byteLength); return b; });
+      };
+      return new Promise(function (resolve, reject) {
+        timer = setTimeout(function () { resolve(fromCache()); }, WAIT_MS);
+        net.then(function (b) { clearTimeout(timer); if (!given) { given = true; resolve(b); } },
+                 function () { clearTimeout(timer); var p = fromCache(); if (p) resolve(p); });
+      });
+    });
+  }
+  // 今の manifest に無い古い音声を保存分から消す(録音を差し替えたあとに溜まらないように)
+  function prune(m) {
+    if (!hasCache) return;
+    var keep = { "data/manifest.json": 1 };
+    m.files.forEach(function (f) { keep["data/" + f.name] = 1; });
+    caches.open(DATA).then(function (c) {
+      return c.keys().then(function (ks) {
+        ks.forEach(function (r) {
+          var path = new URL(r.url).pathname, i = path.lastIndexOf("/data/");
+          if (i < 0 || !keep[path.slice(i + 1)]) c.delete(r);
+        });
+      });
+    }).catch(function () {});
   }
 
   function load() {
@@ -43,7 +94,7 @@
     $("retry").hidden = true;
     $("load-msg").textContent = "音声を読み込んでいます";
     var p = manifest ? Promise.resolve(manifest)
-      : fetch("data/manifest.json", { cache: "no-cache" }).then(function (r) { if (!r.ok) throw new Error("manifest"); return r.json(); });
+      : fetchBuf("data/manifest.json").then(function (b) { return JSON.parse(new TextDecoder().decode(b)); });
     p.then(function (m) {
       manifest = m;
       if (m.title) { $("title").textContent = m.title; document.title = m.title + "｜よみあげ"; }
@@ -60,11 +111,12 @@
       progress();
       return Promise.all(todo.map(function (f) {
         partial[f.name] = 0;
-        return fetchBuf("data/" + f.name, function (n) { partial[f.name] += n; progress(); })
+        return fetchBuf("data/" + f.name, function (n) { partial[f.name] = n; progress(); })
           .then(function (buf) { store[f.name] = buf; delete partial[f.name]; done += f.size; progress(); },
                 function (e) { delete partial[f.name]; progress(); throw e; });
       }));
     }).then(function () {
+      prune(manifest);
       show("s-ready");
     }).catch(function () {
       $("load-msg").textContent = "読み込みに失敗しました。電波のよいところで、もう一度お試しください";
@@ -239,6 +291,28 @@
     $("load-msg").textContent = "このブラウザでは使えません。Safari か Chrome で開いてください";
     $("load-num").textContent = "";
     return;
+  }
+  // ---- 隠しリセット: 上の「よみあげ」を 2 秒以内に 7 回タップ ----
+  // 保存した音声とページを消して、読み込み直す(番号を間違えたときの待ち時間は消さない)
+  var taps = [];
+  document.querySelector(".eyebrow").addEventListener("click", function () {
+    var now = Date.now();
+    taps = taps.filter(function (t) { return now - t < 2000; });
+    taps.push(now);
+    if (taps.length < 7) return;
+    taps = [];
+    if (!confirm("保存した音声を消して、最初から読み込み直しますか？（電波のあるところで行ってください）")) return;
+    var jobs = [];
+    if (hasCache) jobs.push(caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }));
+    if (navigator.serviceWorker) jobs.push(navigator.serviceWorker.getRegistrations().then(function (rs) {
+      return Promise.all(rs.map(function (r) { return r.unregister(); }));
+    }));
+    Promise.all(jobs).catch(function () {}).then(function () { location.reload(); });
+  });
+
+  // ページ本体をスマホに保存しておく(電波がないときに再読み込みしても開けるように)
+  if (navigator.serviceWorker && (location.protocol === "https:" || location.hostname === "localhost")) {
+    navigator.serviceWorker.register("sw.js").catch(function () {});
   }
   load();
 })();
